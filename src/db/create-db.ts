@@ -12,6 +12,8 @@ export function createDb<T>(options: CreateDbOptions): Kysely<T> {
   const pool = new Pool({
     connectionString: options.connectionString,
     max: options.poolMax ?? 10,
+    // Without it, an unreachable host or an exhausted pool makes callers wait forever.
+    connectionTimeoutMillis: 5_000,
     types: pgTypes,
   });
   // An idle client can fail (e.g. the DB restarts). Without a listener the pool's
