@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+.env
+.claude/
+*.log
+.DS_Store
+
+# Working notes, kept locally only
+docs/decisions.md
+docs/superpowers/
