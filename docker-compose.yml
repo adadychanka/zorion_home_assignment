@@ -22,5 +22,29 @@ services:
       timeout: 3s
       retries: 30
 
+  migrate:
+    build: .
+    command: ['node', 'dist/db/migrate.js']
+    environment:
+      DATABASE_URL: postgres://migrator:${MIGRATOR_DB_PASSWORD:-migrator}@db:5432/zorion
+      SEED: 'true'
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://app:${APP_DB_PASSWORD:-app}@db:5432/zorion
+      DB_POOL_MAX: 10
+    ports:
+      - '3000:3000'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:

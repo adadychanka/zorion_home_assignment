@@ -16,3 +16,37 @@ API service for transfers between wallet accounts (Node.js, TypeScript, PostgreS
 | Code quality    | ESLint (typescript-eslint strict type-checked), Prettier, husky + lint-staged | `no-floating-promises` catches queries that would run outside a transaction.                                                                                                                                                                      |
 
 Money is stored as integers in minor units (`bigint`); fiat only for now. Supporting crypto amounts (18 decimals) would need `NUMERIC(78,0)` columns and string amounts in the API — see the production notes added in a later session.
+
+## Running
+
+```bash
+docker compose up --build
+curl localhost:3000/api/v1/accounts/acc_1
+# {"account_id":"acc_1","balance":1000}
+```
+
+`docker compose up` starts three services:
+
+1. `db` — PostgreSQL 18. On the first start it creates two roles: `migrator` (may change the schema) and `app` (may only read and write rows).
+2. `migrate` — applies migrations as `migrator`, seeds `acc_1`…`acc_10` with 1000 each (idempotent: existing balances are kept), then exits.
+3. `app` — the API on port 3000, connected as `app`; starts only after `migrate` succeeded.
+
+Reset all data: `docker compose down -v`.
+
+## Development
+
+```bash
+cp .env.example .env
+docker compose up -d db migrate
+npm install
+npm run start:dev
+```
+
+The database is published on `localhost:5433` (override with `DB_HOST_PORT`), so a local Postgres on 5432 does not conflict.
+
+| Command                                 | Purpose                                                                                |
+| --------------------------------------- | -------------------------------------------------------------------------------------- |
+| `npm test`                              | Unit tests                                                                             |
+| `npm run test:e2e`                      | Integration tests (needs Docker; each file starts its own Postgres via testcontainers) |
+| `npm run lint` / `npm run format:check` | ESLint / Prettier                                                                      |
+| `npm run db:codegen`                    | Regenerate `src/db/db.types.ts` from the running DB                                    |
