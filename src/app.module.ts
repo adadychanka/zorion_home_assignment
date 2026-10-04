@@ -6,6 +6,7 @@ import { AccountsModule } from './accounts/accounts.module';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { validateEnv } from './config/env.schema';
 import { DatabaseModule } from './db/database.module';
+import { TransfersModule } from './transfers/transfers.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { DatabaseModule } from './db/database.module';
     }),
     DatabaseModule,
     AccountsModule,
+    TransfersModule,
   ],
   providers: [
     // strictSchemaDeclaration: every @Body/@Param must be a zod DTO — nothing unvalidated.

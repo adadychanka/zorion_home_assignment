@@ -14,6 +14,8 @@ export async function createTestApp(env: Record<string, string>): Promise<INestA
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
   const app = moduleRef.createNestApplication();
   configureApp(app);
-  await app.init();
+  // A listening server: supertest reuses it instead of binding one per request
+  // (concurrent requests would otherwise pile listeners onto the same server).
+  await app.listen(0, '127.0.0.1');
   return app;
 }
