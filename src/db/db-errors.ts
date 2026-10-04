@@ -18,9 +18,10 @@ const NETWORK_ERROR_CODES = new Set([
 ]);
 // Server-side outages: shutdown / restart / failover (57P0x), connection limit (53300).
 const OUTAGE_SQLSTATES = new Set(['57P01', '57P02', '57P03', '53300']);
-// pg / pg-pool errors that carry no code. The "not queryable" ones matter when the backend
-// is killed mid-transaction: Kysely runs ROLLBACK on the dead client and rethrows the
-// ROLLBACK's error, which masks the original 57P01.
+// pg / pg-pool errors that carry no code. A backend killed mid-transaction surfaces as one
+// of these, not as 57P01: Kysely runs ROLLBACK on the dead client and rethrows the
+// ROLLBACK's error ("Connection terminated unexpectedly" in the e2e test; "not queryable"
+// if the client was already marked broken when ROLLBACK was sent).
 const DRIVER_UNAVAILABLE_MESSAGES = [
   'timeout exceeded when trying to connect',
   'Connection terminated unexpectedly',
