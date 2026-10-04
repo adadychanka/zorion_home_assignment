@@ -72,6 +72,15 @@ describe('toHttpError', () => {
     },
   );
 
+  it('keeps the driver message for the log when a 503 has no error code', () => {
+    expect(toHttpError(new Error('Connection terminated unexpectedly'))).toEqual({
+      httpStatus: 503,
+      body: { status: 'error', reason: 'service temporarily unavailable, retry later' },
+      severity: 'warn',
+      note: 'Connection terminated unexpectedly',
+    });
+  });
+
   it('maps a CHECK violation to 500 and tags it as a bug for the log', () => {
     const error = Object.assign(new Error('violates check'), {
       code: '23514',

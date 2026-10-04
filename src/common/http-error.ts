@@ -117,6 +117,9 @@ export function toHttpError(error: unknown): HttpError {
       code,
       // Expected under load or during a failover: no stack, no log flood.
       severity: 'warn',
+      // Driver errors have no code (a dropped connection surfaces as Kysely's failed
+      // ROLLBACK, masking 57P01): log the message so an outage is told from contention.
+      ...(code === undefined && error instanceof Error ? { note: error.message } : {}),
     };
   }
   if (code === PG.CHECK_VIOLATION) {

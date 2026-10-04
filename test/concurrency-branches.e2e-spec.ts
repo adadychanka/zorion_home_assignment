@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { INestApplication } from '@nestjs/common';
+import { Logger, type INestApplication } from '@nestjs/common';
 import { sql, type Kysely } from 'kysely';
 import request from 'supertest';
 import { createDb } from '../src/db/create-db';
@@ -214,13 +214,24 @@ describe('concurrency: forced interleavings', () => {
         amount: 7,
       }),
     );
+    // A deadlock would be retried and still end in 200s: watch for the retry warning instead.
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    let responses: Awaited<(typeof pending)[number]>[];
+    let retries: unknown[][];
     try {
-      await waitForLockWaiters(admin, 8);
+      try {
+        await waitForLockWaiters(admin, 8);
+      } finally {
+        await holder.release('commit');
+      }
+      responses = await Promise.all(pending);
     } finally {
-      await holder.release('commit');
+      // Read the calls before mockRestore(), which clears them.
+      retries = warn.mock.calls.filter(([message]) => String(message).includes('retrying'));
+      warn.mockRestore();
     }
-    const responses = await Promise.all(pending);
 
+    expect(retries).toEqual([]);
     expect(responses.every((r) => r.status === 200)).toBe(true);
     expect(await balance(a!)).toBe(1000); // 4 × −7 and 4 × +7
     expect(await balance(b!)).toBe(1000);
