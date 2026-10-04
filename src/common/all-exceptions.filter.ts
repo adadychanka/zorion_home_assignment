@@ -23,9 +23,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const { httpStatus, body, code } = toHttpError(exception);
 
     const key = idempotencyKeyOf(request);
-    // JSON.stringify keeps client-supplied text on one log line.
+    // JSON.stringify keeps client-supplied text (the key, unknown field names echoed in the
+    // reason) on one log line; slice bounds what a 100 KB body can put into the log.
     const line =
-      `${request.method} ${request.originalUrl} -> ${String(httpStatus)} ${body.reason}` +
+      `${request.method} ${request.originalUrl} -> ${String(httpStatus)} ${JSON.stringify(body.reason.slice(0, 500))}` +
       (key === undefined ? '' : ` idempotency_key=${JSON.stringify(key.slice(0, 200))}`) +
       (code === undefined ? '' : ` code=${code}`);
 

@@ -47,7 +47,9 @@ describe('transfers API', () => {
     pg = await startPostgres();
     admin = createDb<DB>({ connectionString: pg.migratorUrl, poolMax: 2 });
     await migrateToLatest(admin);
-    app = await createTestApp({ DATABASE_URL: pg.appUrl });
+    // lock_timeout above waitForLockWaiters' 5 s budget: queued duplicates must not 503
+    // on a slow machine before all of them are waiting.
+    app = await createTestApp({ DATABASE_URL: pg.appUrl, DB_LOCK_TIMEOUT_MS: '10000' });
   });
 
   afterAll(async () => {
