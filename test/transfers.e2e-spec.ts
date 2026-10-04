@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
-import { sql, type Kysely } from 'kysely';
+import type { Kysely } from 'kysely';
 import request from 'supertest';
 import { createDb } from '../src/db/create-db';
 import type { DB } from '../src/db/db.types';
 import { migrateToLatest } from '../src/db/migrator';
 import { createTestApp } from './support/app';
+import { waitForLockWaiters } from './support/concurrency';
 import { startPostgres, type TestDatabase } from './support/postgres';
 
 describe('transfers API', () => {
@@ -29,18 +30,6 @@ describe('transfers API', () => {
     const id = `acc_${randomUUID()}`;
     await admin.insertInto('accounts').values({ id, balance: balanceValue }).execute();
     return id;
-  };
-
-  /** Polls pg_locks until `count` backends wait for a lock (bounded: fails after 5 s). */
-  const waitForLockWaiters = async (count: number): Promise<void> => {
-    for (const deadline = Date.now() + 5000; Date.now() < deadline;) {
-      const { rows } = await sql<{
-        n: number;
-      }>`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`.execute(admin);
-      if ((rows[0]?.n ?? 0) >= count) return;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    throw new Error(`fewer than ${String(count)} lock waiters after 5 s`);
   };
 
   beforeAll(async () => {
@@ -198,7 +187,7 @@ describe('transfers API', () => {
         async (): Promise<request.Response> => await post(body),
       );
       try {
-        await waitForLockWaiters(10);
+        await waitForLockWaiters(admin, 10);
       } finally {
         release();
         await holder;
