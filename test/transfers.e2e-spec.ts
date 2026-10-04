@@ -79,6 +79,28 @@ describe('transfers API', () => {
       expect(await balance(to)).toBe(1100);
     });
 
+    it('rejects a credit past Number.MAX_SAFE_INTEGER and keeps the recipient readable', async () => {
+      const [from, to] = [await account(100), await account(Number.MAX_SAFE_INTEGER - 5)];
+
+      const res = await post({
+        idempotency_key: randomUUID(),
+        from_account_id: from,
+        to_account_id: to,
+        amount: 6,
+      }).expect(422);
+      expect(res.body).toEqual({ status: 'rejected', reason: 'balance limit exceeded' });
+
+      await post({
+        idempotency_key: randomUUID(),
+        from_account_id: from,
+        to_account_id: to,
+        amount: 5,
+      }).expect(200);
+      const read = await request(app.getHttpServer()).get(`/api/v1/accounts/${to}`).expect(200);
+      expect(read.body).toEqual({ account_id: to, balance: Number.MAX_SAFE_INTEGER });
+      expect(await balance(from)).toBe(95);
+    });
+
     it('allows spending the whole balance', async () => {
       const [from, to] = [await account(100), await account(0)];
       await post({

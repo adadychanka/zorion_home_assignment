@@ -106,7 +106,13 @@ export class TransfersService {
       cmd.to_account_id,
     ]);
     const from = accounts.find((a) => a.id === cmd.from_account_id);
-    const outcome = decideOutcome(accounts.length, from?.balance, cmd.amount);
+    const to = accounts.find((a) => a.id === cmd.to_account_id);
+    const outcome = decideOutcome({
+      lockedAccounts: accounts.length,
+      fromBalance: from?.balance,
+      toBalance: to?.balance,
+      amount: cmd.amount,
+    });
 
     const record = await this.repository.insertTransfer(trx, { ...cmd, ...outcome });
     if (!record) throw new KeyTakenSignal(); // ROLLBACK: nothing has changed yet

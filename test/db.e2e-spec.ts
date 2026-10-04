@@ -32,6 +32,15 @@ describe('migrations', () => {
     ).rejects.toMatchObject({ code: '23514', constraint: 'accounts_balance_non_negative' });
   });
 
+  it('rejects a balance above Number.MAX_SAFE_INTEGER at the database level', async () => {
+    await sql`INSERT INTO accounts (id, balance) VALUES ('max', 9007199254740991)`.execute(
+      migrator,
+    );
+    await expect(
+      sql`UPDATE accounts SET balance = balance + 1 WHERE id = 'max'`.execute(migrator),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'accounts_balance_max_safe_integer' });
+  });
+
   it('does not let the app role change the schema', async () => {
     await expect(sql`CREATE TABLE hack (id int)`.execute(app)).rejects.toMatchObject({
       code: '42501',
