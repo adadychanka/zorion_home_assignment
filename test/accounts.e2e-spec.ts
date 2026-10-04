@@ -1,47 +1,33 @@
 import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import request from 'supertest';
-import { configureApp } from '../src/app.setup';
 import { createDb } from '../src/db/create-db';
 import type { DB } from '../src/db/db.types';
 import { migrateToLatest } from '../src/db/migrator';
 import { seedAccounts } from '../src/db/seed';
-import { startPostgres } from './support/postgres';
+import { createTestApp } from './support/app';
+import { startPostgres, type TestDatabase } from './support/postgres';
 
 // The task defines account ids only as non-empty strings; acc_N is just the seed format.
 const UNUSUAL_ID = 'user@mail.com/счёт 1';
 
 describe('GET /api/v1/accounts/:id', () => {
-  let container: StartedPostgreSqlContainer;
+  let pg: TestDatabase;
   let app: INestApplication;
 
   beforeAll(async () => {
-    container = await startPostgres();
-    const url = container.getConnectionUri();
-
-    const db = createDb<DB>({ connectionString: url, poolMax: 1 });
+    pg = await startPostgres();
+    const db = createDb<DB>({ connectionString: pg.migratorUrl, poolMax: 1 });
     await migrateToLatest(db);
     await seedAccounts(db);
     await db.insertInto('accounts').values({ id: UNUSUAL_ID, balance: 500 }).execute();
     await db.destroy();
 
-    // ConfigModule.forRoot validates env when app.module is evaluated,
-    // so the env must be set before the module is imported.
-    // `require`, not `await import()`: under module=nodenext TS keeps import() native,
-    // which Jest's CommonJS runtime rejects without --experimental-vm-modules.
-    process.env.DATABASE_URL = url;
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { AppModule } = require('../src/app.module') as typeof import('../src/app.module');
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication();
-    configureApp(app);
-    await app.init();
+    app = await createTestApp({ DATABASE_URL: pg.appUrl });
   });
 
   afterAll(async () => {
     await app.close();
-    await container.stop();
+    await pg.container.stop();
   });
 
   it('returns the seeded balance as a number', async () => {

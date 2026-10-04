@@ -1,18 +1,17 @@
-import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { sql, type Kysely } from 'kysely';
 import { createDb } from '../src/db/create-db';
 import type { DB } from '../src/db/db.types';
 import { migrateToLatest } from '../src/db/migrator';
 import { seedAccounts } from '../src/db/seed';
-import { startPostgres } from './support/postgres';
+import { startPostgres, type TestDatabase } from './support/postgres';
 
 describe('seedAccounts', () => {
-  let container: StartedPostgreSqlContainer;
+  let pg: TestDatabase;
   let db: Kysely<DB>;
 
   beforeAll(async () => {
-    container = await startPostgres();
-    db = createDb<DB>({ connectionString: container.getConnectionUri(), poolMax: 2 });
+    pg = await startPostgres();
+    db = createDb<DB>({ connectionString: pg.migratorUrl, poolMax: 2 });
     await migrateToLatest(db);
   });
 
@@ -22,7 +21,7 @@ describe('seedAccounts', () => {
 
   afterAll(async () => {
     await db.destroy();
-    await container.stop();
+    await pg.container.stop();
   });
 
   it('creates acc_1..acc_10 with 1000 each (total 10000) as JS numbers', async () => {
