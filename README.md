@@ -67,11 +67,11 @@ Every non-2xx response has the same shape: `{ "status": "rejected" | "error", "r
 | 413 / 415 | `rejected` | Body over 100 KB / unsupported body charset (body-parser)                                                                                                                                              |
 | 404       | `rejected` | Unknown account or idempotency key (GET endpoints)                                                                                                                                                     |
 | 409       | `rejected` | The idempotency key was already used with different `from_account_id` / `to_account_id` / `amount`                                                                                                     |
-| 422       | `rejected` | `insufficient funds`, `self-transfer not allowed`, `account not found`                                                                                                                                 |
+| 422       | `rejected` | `insufficient funds`, `self-transfer not allowed`, `account not found`, `balance limit exceeded` (the recipient's balance would exceed 2^53 − 1)                                                       |
 | 503       | `error`    | Database busy or unavailable (lock wait > `DB_LOCK_TIMEOUT_MS`, statement timeout, connection failure, deadlock after 3 attempts). Safe to retry **with the same idempotency key**.                    |
 | 500       | `error`    | Unexpected error (details are logged, never returned)                                                                                                                                                  |
 
-Every error is logged by one global exception filter (Nest `Logger`): 4xx as `warn`, 5xx as `error` with the stack and the Postgres error code.
+Every error is logged once by one global exception filter (Nest `Logger`), with the Postgres error code when there is one. Expected failures — 4xx and 503 (lock contention, outage) — are `warn` without a stack, so load or a failover does not flood the log; 500 is `error` with the stack, and a balance `CHECK` violation is tagged as a bug.
 
 ## Idempotency
 
@@ -85,11 +85,11 @@ Every error is logged by one global exception filter (Nest `Logger`): 4xx as `wa
 One short `READ COMMITTED` transaction:
 
 1. `SELECT … FROM accounts WHERE id IN (from, to) ORDER BY id FOR UPDATE` — both rows locked, always in id order, so two opposite transfers cannot deadlock.
-2. Decide the outcome while the rows are locked (missing account → `account not found`; balance < amount → `insufficient funds`).
+2. Decide the outcome while the rows are locked (missing account → `account not found`; balance < amount → `insufficient funds`; recipient balance + amount > 2^53 − 1 → `balance limit exceeded`).
 3. `INSERT INTO transfers … ON CONFLICT (idempotency_key) DO NOTHING` with the final outcome. No row returned → another request owns the key → roll back (nothing changed yet) and replay its outcome.
 4. Completed → debit and credit with `balance = balance ± amount`; `COMMIT`.
 
-A `CHECK (balance >= 0)` constraint is the last line of defence. Deadlocks / serialization failures retry the whole transaction (3 attempts, 10–50 ms jitter). Lock waits, statements and idle transactions are bounded by `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS`, `DB_IDLE_IN_TX_TIMEOUT_MS`.
+`CHECK (balance >= 0)` and `CHECK (balance <= 2^53 − 1)` constraints are the last line of defence (balances are read as exact JS numbers). Deadlocks / serialization failures retry the whole transaction (3 attempts, 10–50 ms jitter). Lock waits, statements and idle transactions are bounded by `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS`, `DB_IDLE_IN_TX_TIMEOUT_MS`.
 
 **Trade-offs**
 
@@ -98,6 +98,22 @@ A `CHECK (balance >= 0)` constraint is the last line of defence. Deadlocks / ser
 - A concurrent duplicate with the same key but different accounts holds its own account locks while waiting for the key (milliseconds, client bug only). Avoiding it needs an insert-first design (mutable records) or advisory locks — not worth the complexity here.
 - Records are immutable: the `app` role has only `SELECT, INSERT` on `transfers` and cannot insert or delete accounts.
 - `from_account_id == to_account_id` is checked first, without touching accounts: a self-transfer to a non-existent account answers `self-transfer not allowed`, not `account not found`.
+
+## Concurrency guarantees and how they are tested
+
+| Guarantee                                                                                                                                                                                                             | Test                                                                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Money is conserved and every account reconciles: final balance = initial − successful debits + successful credits                                                                                                     | `test/concurrency-load.e2e-spec.ts` — 300 overlapping transfers incl. 50 opposite-direction pairs, seeded (`LOAD_SEED`)        |
+| A hot account is debited exactly as far as its balance allows                                                                                                                                                         | same file — 50 concurrent debits of 30 from 1000 → 33 succeed                                                                  |
+| Every concurrent idempotency path: waiter on a committed key (same / different data), on a rolled-back key, concurrent self-transfers; a duplicate replays the stored outcome even when its own decision would differ | `test/concurrency-branches.e2e-spec.ts` — interleavings forced with a held transaction and `pg_locks` polling, not timing luck |
+| A connection killed mid-transfer (restart / failover) → 503, nothing stored; the retry with the same key executes once; the process keeps running                                                                     | same file — `pg_terminate_backend` on the waiting backend; `test/connection-loss.e2e-spec.ts`                                  |
+| No in-memory coordination: two app instances on one DB, every account reconciles, same key on both → one transfer                                                                                                     | `test/multi-instance.e2e-spec.ts`                                                                                              |
+
+**Connection pool sizing.** Each instance opens up to `DB_POOL_MAX` (default 10) connections. Keep `instances × DB_POOL_MAX ≤ max_connections − reserve` (Postgres default `max_connections` is 100); beyond a handful of instances put PgBouncer (transaction pooling) in front. A bigger pool does not speed up a hot account — its transfers are serialized by the row lock.
+
+**Running the concurrency tests.** Jest runs e2e files in parallel, each with its own Postgres container — locally that is several containers at once, so the load test is slower; the assertions do not depend on timing.
+
+**Running the concurrency tests on CI.** They are written for local runs. On CI: Docker must be available for testcontainers; shared runners are slower, so the test app keeps generous lock / connect timeouts (10 s, with `statement_timeout` above them because lock waits count toward it) to stop queueing from turning into 503; keep `LOAD_SEED` fixed so a failure reproduces locally; the load test asserts invariants, never timings, so latency numbers it logs are informational only.
 
 ## Development
 
