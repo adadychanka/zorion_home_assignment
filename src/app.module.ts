@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { createZodValidationPipe } from 'nestjs-zod';
 import { AccountsModule } from './accounts/accounts.module';
+import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { validateEnv } from './config/env.schema';
 import { DatabaseModule } from './db/database.module';
 
@@ -15,6 +18,11 @@ import { DatabaseModule } from './db/database.module';
     }),
     DatabaseModule,
     AccountsModule,
+  ],
+  providers: [
+    // strictSchemaDeclaration: every @Body/@Param must be a zod DTO — nothing unvalidated.
+    { provide: APP_PIPE, useClass: createZodValidationPipe({ strictSchemaDeclaration: true }) },
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],
 })
 export class AppModule {}

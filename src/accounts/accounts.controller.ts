@@ -1,5 +1,6 @@
-import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
-import { AccountIdPipe } from './account-id.pipe';
+import { Controller, Get, HttpStatus, Param } from '@nestjs/common';
+import { ApiException } from '../common/api-exception';
+import { AccountParamsDto } from './accounts.dto';
 import { AccountsRepository } from './accounts.repository';
 
 export interface AccountResponse {
@@ -12,10 +13,10 @@ export class AccountsController {
   constructor(private readonly accounts: AccountsRepository) {}
 
   @Get(':id')
-  async getAccount(@Param('id', AccountIdPipe) id: string): Promise<AccountResponse> {
-    const account = await this.accounts.findById(id);
+  async getAccount(@Param() params: AccountParamsDto): Promise<AccountResponse> {
+    const account = await this.accounts.findById(params.id);
     if (!account) {
-      throw new NotFoundException('account not found');
+      throw new ApiException(HttpStatus.NOT_FOUND, 'account not found');
     }
     return { account_id: account.id, balance: account.balance };
   }

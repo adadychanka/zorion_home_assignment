@@ -42,11 +42,12 @@ describe('GET /api/v1/accounts/:id', () => {
     expect(res.body).toEqual({ account_id: UNUSUAL_ID, balance: 500 });
   });
 
-  it('returns 404 for an unknown account', async () => {
-    await request(app.getHttpServer()).get('/api/v1/accounts/acc_999').expect(404);
+  it('returns 404 in the uniform error shape', async () => {
+    const res = await request(app.getHttpServer()).get('/api/v1/accounts/acc_999').expect(404);
+    expect(res.body).toEqual({ status: 'rejected', reason: 'account not found' });
   });
 
-  it.each([["acc_1' OR '1'='1"], ['ACC_1'], ['x'.repeat(1000)]])(
+  it.each([["acc_1' OR '1'='1"], ['ACC_1'], ['x'.repeat(255)]])(
     'returns 404 (not 500) for unusual but valid id %#',
     async (id) => {
       await request(app.getHttpServer())
@@ -55,8 +56,20 @@ describe('GET /api/v1/accounts/:id', () => {
     },
   );
 
-  // Postgres rejects NUL in text (22021) — without the pipe this is a 500.
-  it('returns 400 for an id containing NUL', async () => {
-    await request(app.getHttpServer()).get('/api/v1/accounts/acc%00').expect(400);
+  it('returns 400 in the uniform error shape for an id containing NUL', async () => {
+    const res = await request(app.getHttpServer()).get('/api/v1/accounts/acc%00').expect(400);
+    expect(res.body).toEqual({ status: 'rejected', reason: 'id: must not contain NUL characters' });
+  });
+
+  it('returns 400 for an id over 255 characters', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/accounts/${'x'.repeat(256)}`)
+      .expect(400);
+    expect(res.body).toEqual({ status: 'rejected', reason: 'id: must be at most 255 characters' });
+  });
+
+  it('returns the uniform shape for an unknown route', async () => {
+    const res = await request(app.getHttpServer()).get('/api/v1/nope').expect(404);
+    expect(res.body).toMatchObject({ status: 'rejected' });
   });
 });
