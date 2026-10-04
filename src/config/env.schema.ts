@@ -6,6 +6,10 @@ export const envSchema = z.object({
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   DB_POOL_MAX: z.coerce.number().int().min(1).default(10),
   LOG_QUERIES: z.stringbool().default(false),
+  DB_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
+  DB_LOCK_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  DB_IDLE_IN_TX_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -10,6 +10,10 @@ describe('validateEnv', () => {
       DATABASE_URL: base.DATABASE_URL,
       DB_POOL_MAX: 10,
       LOG_QUERIES: false,
+      DB_CONNECT_TIMEOUT_MS: 2000,
+      DB_LOCK_TIMEOUT_MS: 2000,
+      DB_STATEMENT_TIMEOUT_MS: 5000,
+      DB_IDLE_IN_TX_TIMEOUT_MS: 10000,
     });
   });
 
@@ -34,5 +38,9 @@ describe('validateEnv', () => {
 
   it('rejects a non-numeric PORT', () => {
     expect(() => validateEnv({ ...base, PORT: 'abc' })).toThrow(/PORT/);
+  });
+
+  it('rejects a non-positive timeout', () => {
+    expect(() => validateEnv({ ...base, DB_LOCK_TIMEOUT_MS: '0' })).toThrow(/DB_LOCK_TIMEOUT_MS/);
   });
 });
