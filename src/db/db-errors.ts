@@ -16,11 +16,17 @@ const NETWORK_ERROR_CODES = new Set([
   'EAI_AGAIN',
   'EPIPE',
 ]);
-// pg / pg-pool errors that carry no code.
+// Server-side outages: shutdown / restart / failover (57P0x), connection limit (53300).
+const OUTAGE_SQLSTATES = new Set(['57P01', '57P02', '57P03', '53300']);
+// pg / pg-pool errors that carry no code. The "not queryable" ones matter when the backend
+// is killed mid-transaction: Kysely runs ROLLBACK on the dead client and rethrows the
+// ROLLBACK's error, which masks the original 57P01.
 const DRIVER_UNAVAILABLE_MESSAGES = [
   'timeout exceeded when trying to connect',
   'Connection terminated unexpectedly',
   'Connection terminated due to connection timeout',
+  'Client has encountered a connection error and is not queryable',
+  'Client was closed and is not queryable',
 ];
 
 export function errorCode(error: unknown): string | undefined {
@@ -45,6 +51,8 @@ export function isRetryableTransactionError(error: unknown): boolean {
 export function isTemporaryDatabaseFailure(error: unknown): boolean {
   const code = errorCode(error);
   if (code === PG.LOCK_NOT_AVAILABLE || code === PG.QUERY_CANCELED) return true;
+  // 08xxx: SQLSTATE class "connection exception".
+  if (code !== undefined && (OUTAGE_SQLSTATES.has(code) || code.startsWith('08'))) return true;
   if (code !== undefined && NETWORK_ERROR_CODES.has(code)) return true;
   return (
     error instanceof Error && DRIVER_UNAVAILABLE_MESSAGES.some((m) => error.message.includes(m))

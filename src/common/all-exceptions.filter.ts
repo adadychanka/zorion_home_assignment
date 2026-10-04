@@ -11,7 +11,10 @@ function idempotencyKeyOf(request: Request): string | undefined {
   return typeof fromPath === 'string' ? fromPath : undefined;
 }
 
-/** Every error: one response shape, one log line. 4xx → warn, 5xx → error with stack. */
+/**
+ * Every error: one response shape, one log line. Expected failures (4xx, 503) → warn
+ * without a stack; anything that needs attention (500) → error with the stack.
+ */
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger('HTTP');
@@ -20,7 +23,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const http = host.switchToHttp();
     const request = http.getRequest<Request>();
     const response = http.getResponse<Response>();
-    const { httpStatus, body, code } = toHttpError(exception);
+    const { httpStatus, body, code, severity, note } = toHttpError(exception);
 
     const key = idempotencyKeyOf(request);
     // JSON.stringify keeps client-supplied text (the key, unknown field names echoed in the
@@ -28,9 +31,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const line =
       `${request.method} ${request.originalUrl} -> ${String(httpStatus)} ${JSON.stringify(body.reason.slice(0, 500))}` +
       (key === undefined ? '' : ` idempotency_key=${JSON.stringify(key.slice(0, 200))}`) +
-      (code === undefined ? '' : ` code=${code}`);
+      (code === undefined ? '' : ` code=${code}`) +
+      (note === undefined ? '' : ` note=${JSON.stringify(note)}`);
 
-    if (httpStatus >= 500) {
+    if (severity === 'error') {
       this.logger.error(line, exception instanceof Error ? exception.stack : String(exception));
     } else {
       this.logger.warn(line);

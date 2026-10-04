@@ -14,6 +14,22 @@ export interface HttpError {
   body: ErrorBody;
   /** SQLSTATE or Node/driver error code. Logged, never sent to the client. */
   code?: string;
+  /** warn: expected (client errors, temporary DB failures); error: needs attention. */
+  severity: 'warn' | 'error';
+  /** Extra log context, never sent to the client. */
+  note?: string;
+}
+
+const severityFor = (httpStatus: number): 'warn' | 'error' =>
+  httpStatus >= 500 ? 'error' : 'warn';
+
+function constraintOf(error: unknown): string | undefined {
+  return typeof error === 'object' &&
+    error !== null &&
+    'constraint' in error &&
+    typeof error.constraint === 'string'
+    ? error.constraint
+    : undefined;
 }
 
 interface Issue {
@@ -30,13 +46,11 @@ function hasIssues(error: unknown): error is { issues: Issue[] } {
 /** "amount: must be a positive integer; to_account_id: must be a non-empty string" */
 export function formatIssues(error: unknown): string {
   if (!hasIssues(error) || error.issues.length === 0) return 'invalid request';
-  return error.issues
-    .map((issue) =>
-      issue.path.length > 0
-        ? `${issue.path.map(String).join('.')}: ${issue.message}`
-        : issue.message,
-    )
-    .join('; ');
+  const lines = error.issues.map((issue) =>
+    issue.path.length > 0 ? `${issue.path.map(String).join('.')}: ${issue.message}` : issue.message,
+  );
+  // Two checks on one field can fail with the same message (e.g. .int() and .max() for 2^53).
+  return [...new Set(lines)].join('; ');
 }
 
 /**
@@ -69,10 +83,14 @@ function isErrorBody(value: unknown): value is ErrorBody {
 /** The single place where any thrown value becomes an HTTP status + body. */
 export function toHttpError(error: unknown): HttpError {
   if (error instanceof ZodValidationException) {
-    return { httpStatus: 400, body: errorBody(400, formatIssues(error.getZodError())) };
+    return {
+      httpStatus: 400,
+      body: errorBody(400, formatIssues(error.getZodError())),
+      severity: 'warn',
+    };
   }
   if (error instanceof IdempotencyConflictError) {
-    return { httpStatus: 409, body: errorBody(409, error.message) };
+    return { httpStatus: 409, body: errorBody(409, error.message), severity: 'warn' };
   }
   if (error instanceof HttpException) {
     const httpStatus = error.getStatus();
@@ -80,10 +98,15 @@ export function toHttpError(error: unknown): HttpError {
     return {
       httpStatus,
       body: isErrorBody(response) ? response : errorBody(httpStatus, error.message),
+      severity: severityFor(httpStatus),
     };
   }
   if (isClientHttpError(error)) {
-    return { httpStatus: error.status, body: errorBody(error.status, error.message) };
+    return {
+      httpStatus: error.status,
+      body: errorBody(error.status, error.message),
+      severity: 'warn',
+    };
   }
 
   const code = errorCode(error);
@@ -92,11 +115,19 @@ export function toHttpError(error: unknown): HttpError {
       httpStatus: 503,
       body: errorBody(503, 'service temporarily unavailable, retry later'),
       code,
+      // Expected under load or during a failover: no stack, no log flood.
+      severity: 'warn',
     };
   }
   if (code === PG.CHECK_VIOLATION) {
-    // A transfer reached the balance CHECK: the in-code funds check has a bug.
-    return { httpStatus: 500, body: errorBody(500, 'internal error'), code };
+    // A transfer reached a balance CHECK: the in-code decision has a bug.
+    return {
+      httpStatus: 500,
+      body: errorBody(500, 'internal error'),
+      code,
+      severity: 'error',
+      note: `CHECK constraint ${constraintOf(error) ?? 'unknown'} violated (bug)`,
+    };
   }
-  return { httpStatus: 500, body: errorBody(500, 'internal error'), code };
+  return { httpStatus: 500, body: errorBody(500, 'internal error'), code, severity: 'error' };
 }

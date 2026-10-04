@@ -352,7 +352,7 @@ describe('transfers API', () => {
         .set('Content-Type', 'application/json')
         .send('{"amount": ')
         .expect(400);
-      expect(res.body).toMatchObject({ status: 'rejected', reason: expect.any(String) });
+      expect(res.body).toEqual({ status: 'rejected', reason: expect.any(String) });
     });
   });
 });

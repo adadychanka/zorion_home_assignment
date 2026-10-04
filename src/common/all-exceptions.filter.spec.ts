@@ -25,4 +25,43 @@ describe('AllExceptionsFilter', () => {
     expect(line).not.toContain('\n');
     warn.mockRestore();
   });
+
+  it('logs a temporary database failure as a warning without a stack', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    new AllExceptionsFilter().catch(
+      Object.assign(new Error('lock'), { code: '55P03' }),
+      httpHost({}),
+    );
+
+    expect(error).not.toHaveBeenCalled();
+    expect(String(warn.mock.calls[0]?.[0])).toContain('-> 503');
+    expect(String(warn.mock.calls[0]?.[0])).toContain('code=55P03');
+    expect(warn.mock.calls[0]).toHaveLength(1);
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it('logs an unexpected error with its stack', () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    new AllExceptionsFilter().catch(new Error('boom'), httpHost({}));
+    expect(String(error.mock.calls[0]?.[1])).toContain('Error: boom');
+    error.mockRestore();
+  });
+
+  it('appends the bug note for a CHECK violation', () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    new AllExceptionsFilter().catch(
+      Object.assign(new Error('violates check'), {
+        code: '23514',
+        constraint: 'accounts_balance_non_negative',
+      }),
+      httpHost({}),
+    );
+    expect(String(error.mock.calls[0]?.[0])).toContain(
+      'note="CHECK constraint accounts_balance_non_negative violated (bug)"',
+    );
+    error.mockRestore();
+  });
 });

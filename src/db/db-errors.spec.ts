@@ -18,6 +18,17 @@ describe('db-errors', () => {
     ['connection reset', pgError('ECONNRESET')],
     ['pool acquire timeout', new Error('timeout exceeded when trying to connect')],
     ['connection terminated', new Error('Connection terminated unexpectedly')],
+    ['admin shutdown', pgError('57P01')],
+    ['crash shutdown', pgError('57P02')],
+    ['cannot connect now (starting / failover)', pgError('57P03')],
+    ['too many connections', pgError('53300')],
+    ['connection failure', pgError('08006')],
+    ['connection does not exist', pgError('08003')],
+    [
+      'ROLLBACK on a broken client',
+      new Error('Client has encountered a connection error and is not queryable'),
+    ],
+    ['query on a closed client', new Error('Client was closed and is not queryable')],
   ])('%s is a temporary failure', (_name, error) => {
     expect(isTemporaryDatabaseFailure(error)).toBe(true);
   });
