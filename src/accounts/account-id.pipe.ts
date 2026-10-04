@@ -1,14 +1,15 @@
-import { Injectable, NotFoundException, type PipeTransform } from '@nestjs/common';
+import { BadRequestException, Injectable, type PipeTransform } from '@nestjs/common';
 
-// Account ids are short ASCII tokens. Anything else cannot exist, so it is a 404 —
-// and never reaches Postgres, which rejects e.g. NUL bytes with an error (a 500).
-const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+// Account ids are arbitrary non-empty strings (the task fixes no format). A string containing
+// NUL is an invalid value, not a missing account: Postgres `text` cannot store it and rejects
+// the query (22021), which would surface as a 500. Same rule as for ids in request bodies.
+const NUL_CHAR = '\u0000';
 
 @Injectable()
 export class AccountIdPipe implements PipeTransform<string, string> {
   transform(value: string): string {
-    if (!ACCOUNT_ID.test(value)) {
-      throw new NotFoundException('account not found');
+    if (value.includes(NUL_CHAR)) {
+      throw new BadRequestException('invalid account id');
     }
     return value;
   }

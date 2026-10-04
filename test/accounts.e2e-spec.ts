@@ -9,6 +9,9 @@ import { migrateToLatest } from '../src/db/migrator';
 import { seedAccounts } from '../src/db/seed';
 import { startPostgres } from './support/postgres';
 
+// The task defines account ids only as non-empty strings; acc_N is just the seed format.
+const UNUSUAL_ID = 'user@mail.com/счёт 1';
+
 describe('GET /api/v1/accounts/:id', () => {
   let container: StartedPostgreSqlContainer;
   let app: INestApplication;
@@ -20,6 +23,7 @@ describe('GET /api/v1/accounts/:id', () => {
     const db = createDb<DB>({ connectionString: url, poolMax: 1 });
     await migrateToLatest(db);
     await seedAccounts(db);
+    await db.insertInto('accounts').values({ id: UNUSUAL_ID, balance: 500 }).execute();
     await db.destroy();
 
     // ConfigModule.forRoot validates env when app.module is evaluated,
@@ -45,17 +49,28 @@ describe('GET /api/v1/accounts/:id', () => {
     expect(res.body).toEqual({ account_id: 'acc_1', balance: 1000 });
   });
 
+  it('accepts any account id, not only the seed format', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/accounts/${encodeURIComponent(UNUSUAL_ID)}`)
+      .expect(200);
+    expect(res.body).toEqual({ account_id: UNUSUAL_ID, balance: 500 });
+  });
+
   it('returns 404 for an unknown account', async () => {
     await request(app.getHttpServer()).get('/api/v1/accounts/acc_999').expect(404);
   });
 
-  // 'acc\u0000': Postgres rejects NUL in text (22021) — without input checks this is a 500.
-  it.each([["acc_1' OR '1'='1"], ['ACC_1'], ['x'.repeat(1000)], ['acc\u0000']])(
-    'returns 404 (not 500) for id %#',
+  it.each([["acc_1' OR '1'='1"], ['ACC_1'], ['x'.repeat(1000)]])(
+    'returns 404 (not 500) for unusual but valid id %#',
     async (id) => {
       await request(app.getHttpServer())
         .get(`/api/v1/accounts/${encodeURIComponent(id)}`)
         .expect(404);
     },
   );
+
+  // Postgres rejects NUL in text (22021) — without the pipe this is a 500.
+  it('returns 400 for an id containing NUL', async () => {
+    await request(app.getHttpServer()).get('/api/v1/accounts/acc%00').expect(400);
+  });
 });
