@@ -30,11 +30,18 @@ export function createDb<T>(options: CreateDbOptions): Kysely<T> {
     idle_in_transaction_session_timeout: options.idleInTransactionTimeoutMs,
     types: pgTypes,
   });
-  // An idle client can fail (e.g. the DB restarts). Without a listener the pool's
-  // 'error' event crashes the process; with one, the pool reconnects on the next query.
-  pool.on('error', (error) => {
-    logger.error(`idle client error: ${error.message}`, error.stack);
+  // A connection can drop at any time (DB restart, failover, pg_terminate_backend). An
+  // 'error' event with no listener is an uncaught exception that kills the process.
+  // pg-pool listens only on idle clients and re-emits on the pool; a checked-out client
+  // (mid-transaction) has no listener, so every client gets one for its whole life. Its
+  // queries fail on their own, and the pool discards the broken client on release.
+  pool.on('connect', (client) => {
+    client.on('error', (error) => {
+      logger.warn(`database connection lost: ${error.message}`);
+    });
   });
+  // Idle-client errors re-emitted by the pool: already logged by the listener above.
+  pool.on('error', () => undefined);
   return new Kysely<T>({
     dialect: new PostgresDialect({ pool }),
     // Errors are logged once, by the HTTP exception filter.
