@@ -15,7 +15,13 @@ API service for transfers between wallet accounts (Node.js, TypeScript, PostgreS
 | Tests           | Jest + testcontainers                                                         | Integration tests against a real Postgres — concurrency cannot be tested against mocks.                                                                                                                                                           |
 | Code quality    | ESLint (typescript-eslint strict type-checked), Prettier, husky + lint-staged | `no-floating-promises` catches queries that would run outside a transaction.                                                                                                                                                                      |
 
-Money is stored as integers in minor units (`bigint`); fiat only for now. Supporting crypto amounts (18 decimals) would need `NUMERIC(78,0)` columns and string amounts in the API — see the production notes added in a later session.
+### Money
+
+Money is stored as integers in minor units, never floats; fiat only for now.
+
+Balances are `bigint` in Postgres and `number` in TypeScript, not `BigInt`. The API contract uses JSON numbers, and `JSON.parse` already loses precision above `2^53 − 1`, so a `BigInt` inside the service would not make the API more precise — it would only add conversions at every boundary (`JSON.stringify` cannot serialize `BigInt`). Arithmetic runs in SQL (`balance = balance - $1`), exact in `bigint`. The int8 parser throws instead of silently rounding, and transfer amounts must be safe integers.
+
+Crypto amounts (18 decimals) would need `NUMERIC(78,0)` columns and string amounts in the API — see the production notes added in a later session.
 
 ## Running
 
