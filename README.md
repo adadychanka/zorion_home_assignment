@@ -45,9 +45,59 @@ Each app instance keeps a pool of at most `DB_POOL_MAX` connections (default 10,
 
 - Postgres runs only about as many queries at once as it has CPU cores; extra active connections add contention, not throughput.
 - `max_connections` (100 by default) is shared by all instances, so `instances × DB_POOL_MAX` must fit with room for migrations and admin sessions.
-- Transfers on the same account are serialized by row locks anyway. With a small pool, excess requests wait in the app's queue (failing after 5 s) instead of holding connections and transactions inside Postgres.
+- Transfers on the same account are serialized by row locks anyway. With a small pool, excess requests wait in the app's queue (failing with 503 after `DB_CONNECT_TIMEOUT_MS`, 2 s by default) instead of holding connections and transactions inside Postgres.
 
-With many instances, put PgBouncer (transaction pooling) in front of Postgres, so a large number of client connections maps onto a few server connections.
+With many instances, put PgBouncer (transaction pooling) in front of Postgres, so a large number of client connections maps onto a few server connections. The lock/statement/idle timeouts are sent as session parameters on connect; behind a transaction-pooling PgBouncer they would move to the role (`ALTER ROLE app SET …`).
+
+## API
+
+| Method | Path                                  | Success                                                                                                                                |
+| ------ | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/api/v1/transfers`                   | `200 { transfer_id, status: "completed", from_account_id, to_account_id, amount }`                                                     |
+| `GET`  | `/api/v1/accounts/{id}`               | `200 { account_id, balance }`                                                                                                          |
+| `GET`  | `/api/v1/transfers/{idempotency_key}` | `200 { transfer_id, idempotency_key, from_account_id, to_account_id, amount, status, created_at }` (+ `reason` for rejected transfers) |
+
+## Errors
+
+Every non-2xx response has the same shape: `{ "status": "rejected" | "error", "reason": "..." }`.
+
+| HTTP      | `status`   | When                                                                                                                                                                                                   |
+| --------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400       | `rejected` | Validation: `amount` must be a positive safe integer; ids and the key must be non-empty strings of at most 255 characters without NUL; unknown fields are rejected. `reason` names the failing fields. |
+| 413 / 415 | `rejected` | Body over 100 KB / unsupported body charset (body-parser)                                                                                                                                              |
+| 404       | `rejected` | Unknown account or idempotency key (GET endpoints)                                                                                                                                                     |
+| 409       | `rejected` | The idempotency key was already used with different `from_account_id` / `to_account_id` / `amount`                                                                                                     |
+| 422       | `rejected` | `insufficient funds`, `self-transfer not allowed`, `account not found`                                                                                                                                 |
+| 503       | `error`    | Database busy or unavailable (lock wait > `DB_LOCK_TIMEOUT_MS`, statement timeout, connection failure, deadlock after 3 attempts). Safe to retry **with the same idempotency key**.                    |
+| 500       | `error`    | Unexpected error (details are logged, never returned)                                                                                                                                                  |
+
+Every error is logged by one global exception filter (Nest `Logger`): 4xx as `warn`, 5xx as `error` with the stack and the Postgres error code.
+
+## Idempotency
+
+- The first request with a key executes and stores its outcome — completed **or** rejected (insufficient funds, self-transfer, unknown account). Validation errors (400) are not stored.
+- A repeat with the same key and the same `from_account_id`, `to_account_id`, `amount` returns the stored response and never moves money again. A stored rejection stays rejected even if the balance was topped up since; use a new key for a new attempt.
+- The same key with different data returns 409.
+- Concurrent requests with one key: the unique index on `idempotency_key` makes the second `INSERT` wait for the first transaction; it then replays the first outcome (or gets 409).
+
+## How a transfer runs
+
+One short `READ COMMITTED` transaction:
+
+1. `SELECT … FROM accounts WHERE id IN (from, to) ORDER BY id FOR UPDATE` — both rows locked, always in id order, so two opposite transfers cannot deadlock.
+2. Decide the outcome while the rows are locked (missing account → `account not found`; balance < amount → `insufficient funds`).
+3. `INSERT INTO transfers … ON CONFLICT (idempotency_key) DO NOTHING` with the final outcome. No row returned → another request owns the key → roll back (nothing changed yet) and replay its outcome.
+4. Completed → debit and credit with `balance = balance ± amount`; `COMMIT`.
+
+A `CHECK (balance >= 0)` constraint is the last line of defence. Deadlocks / serialization failures retry the whole transaction (3 attempts, 10–50 ms jitter). Lock waits, statements and idle transactions are bounded by `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS`, `DB_IDLE_IN_TX_TIMEOUT_MS`.
+
+**Trade-offs**
+
+- `transfers` has no foreign keys to `accounts`: rejected `account not found` requests are stored for idempotency and reference missing ids. Money only moves under row locks on existing accounts.
+- Rejected requests write rows — in production add rate limiting and a retention period (TTL) for idempotency keys.
+- A concurrent duplicate with the same key but different accounts holds its own account locks while waiting for the key (milliseconds, client bug only). Avoiding it needs an insert-first design (mutable records) or advisory locks — not worth the complexity here.
+- Records are immutable: the `app` role has only `SELECT, INSERT` on `transfers` and cannot insert or delete accounts.
+- `from_account_id == to_account_id` is checked first, without touching accounts: a self-transfer to a non-existent account answers `self-transfer not allowed`, not `account not found`.
 
 ## Development
 
