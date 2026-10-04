@@ -3,6 +3,13 @@
   "url": "env(DATABASE_URL)",
   "envFile": ".env",
   "outFile": "./src/db/db.types.ts",
-  "typeMapping": { "int8": "number" },
-  "includePattern": "public.*"
+  "typeMapping": {
+    "int8": "number"
+  },
+  "includePattern": "public.*",
+  "overrides": {
+    "columns": {
+      "transfers.status": "'completed' | 'rejected'"
+    }
+  }
 }

@@ -37,4 +37,35 @@ describe('migrations', () => {
       code: '42501',
     });
   });
+
+  describe('transfers grants for the app role', () => {
+    const row = sql`('k-grants', 'acc_a', 'acc_b', 10, 'completed', NULL)`;
+
+    it('allows inserting and reading transfers', async () => {
+      await sql`INSERT INTO transfers (idempotency_key, from_account_id, to_account_id, amount, status, reason) VALUES ${row}`.execute(
+        app,
+      );
+      const { rows } = await sql<{ n: string }>`SELECT count(*)::text AS n FROM transfers`.execute(
+        app,
+      );
+      expect(rows[0]?.n).toBe('1');
+    });
+
+    it.each([
+      ['UPDATE transfers', sql`UPDATE transfers SET amount = 1`],
+      ['DELETE transfers', sql`DELETE FROM transfers`],
+      ['INSERT accounts', sql`INSERT INTO accounts (id, balance) VALUES ('x', 1)`],
+      ['DELETE accounts', sql`DELETE FROM accounts`],
+    ])('denies %s', async (_name, statement) => {
+      await expect(statement.execute(app)).rejects.toMatchObject({ code: '42501' });
+    });
+
+    it('rejects a reason that does not match the status', async () => {
+      await expect(
+        sql`INSERT INTO transfers (idempotency_key, from_account_id, to_account_id, amount, status, reason) VALUES ('k-bad', 'a', 'b', 1, 'completed', 'oops')`.execute(
+          app,
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+    });
+  });
 });

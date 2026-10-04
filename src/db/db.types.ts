@@ -18,6 +18,18 @@ export interface Accounts {
   id: string;
 }
 
+export interface Transfers {
+  amount: number;
+  created_at: Generated<Timestamp>;
+  from_account_id: string;
+  id: Generated<string>;
+  idempotency_key: string;
+  reason: string | null;
+  status: 'completed' | 'rejected';
+  to_account_id: string;
+}
+
 export interface DB {
   accounts: Accounts;
+  transfers: Transfers;
 }
