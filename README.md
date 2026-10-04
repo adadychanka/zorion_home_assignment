@@ -33,6 +33,16 @@ curl localhost:3000/api/v1/accounts/acc_1
 
 Reset all data: `docker compose down -v`.
 
+### Database connections
+
+Each app instance keeps a pool of at most `DB_POOL_MAX` connections (default 10, the `pg` default; not tuned yet — to be sized by load testing). The pool is kept small on purpose:
+
+- Postgres runs only about as many queries at once as it has CPU cores; extra active connections add contention, not throughput.
+- `max_connections` (100 by default) is shared by all instances, so `instances × DB_POOL_MAX` must fit with room for migrations and admin sessions.
+- Transfers on the same account are serialized by row locks anyway. With a small pool, excess requests wait in the app's queue (failing after 5 s) instead of holding connections and transactions inside Postgres.
+
+With many instances, put PgBouncer (transaction pooling) in front of Postgres, so a large number of client connections maps onto a few server connections.
+
 ## Development
 
 ```bash
