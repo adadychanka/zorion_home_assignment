@@ -22,7 +22,6 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "prepare": "husky",
-    "db:migrate": "ts-node src/db/migrate.ts",
     "db:codegen": "kysely-codegen && prettier --write src/db/db.types.ts"
   },
   "dependencies": {

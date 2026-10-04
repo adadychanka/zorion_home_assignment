@@ -54,6 +54,13 @@ npm run start:dev
 
 The database is published on `localhost:5433` (override with `DB_HOST_PORT`), so a local Postgres on 5432 does not conflict.
 
+Migrations always run through the `migrate` service, as the `migrator` role. After adding a migration, apply it and regenerate the DB types:
+
+```bash
+docker compose run --rm --build migrate
+npm run db:codegen
+```
+
 | Command                                 | Purpose                                                                                |
 | --------------------------------------- | -------------------------------------------------------------------------------------- |
 | `npm test`                              | Unit tests                                                                             |
