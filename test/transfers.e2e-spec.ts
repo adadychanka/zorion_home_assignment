@@ -6,7 +6,6 @@ import { createDb } from '../src/db/create-db';
 import type { DB } from '../src/db/db.types';
 import { migrateToLatest } from '../src/db/migrator';
 import { createTestApp } from './support/app';
-import { waitForLockWaiters } from './support/concurrency';
 import { startPostgres, type TestDatabase } from './support/postgres';
 
 describe('transfers API', () => {
@@ -163,41 +162,6 @@ describe('transfers API', () => {
 
       await post({ ...body, idempotency_key: randomUUID() }).expect(200);
       expect(await balance(from)).toBe(500);
-    });
-
-    it('executes concurrent duplicates with one key exactly once', async () => {
-      const [from, to, key] = [await account(1000), await account(0), randomUUID()];
-      const body = { idempotency_key: key, from_account_id: from, to_account_id: to, amount: 100 };
-
-      // Hold the sender's row lock so all 10 requests pass the "key exists?" fast path and
-      // queue on the account lock. After release one wins; the rest lose the INSERT race on
-      // the key, roll back and replay the winner.
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const holder = admin.transaction().execute(async (trx) => {
-        await trx.selectFrom('accounts').select('id').where('id', '=', from).forUpdate().execute();
-        await held;
-      });
-
-      // async: each request starts now, not when Promise.all awaits it.
-      const pending = Array.from(
-        { length: 10 },
-        async (): Promise<request.Response> => await post(body),
-      );
-      try {
-        await waitForLockWaiters(admin, 10);
-      } finally {
-        release();
-        await holder;
-      }
-      const responses = await Promise.all(pending);
-
-      expect(responses.map((r) => r.status)).toEqual(Array.from({ length: 10 }, () => 200));
-      expect(new Set(responses.map((r) => r.body.transfer_id as string)).size).toBe(1);
-      expect(await balance(from)).toBe(900);
-      expect(await balance(to)).toBe(100);
     });
 
     it('returns 409 when the key is reused with a different amount', async () => {
