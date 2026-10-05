@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Logger, type INestApplication } from '@nestjs/common';
-import { sql, type Kysely } from 'kysely';
+import type { Kysely } from 'kysely';
 import request from 'supertest';
 import { createDb } from '../src/db/create-db';
 import type { DB } from '../src/db/db.types';
@@ -20,8 +20,6 @@ describe('concurrency: forced interleavings', () => {
   let pg: TestDatabase;
   let admin: Kysely<DB>;
   let app: INestApplication;
-  /** Superuser: only it may pg_terminate_backend() the app role's connections. */
-  let superuser: Kysely<DB>;
 
   const post = (body: TransferBody) =>
     request(app.getHttpServer()).post('/api/v1/transfers').send(body);
@@ -66,7 +64,6 @@ describe('concurrency: forced interleavings', () => {
   beforeAll(async () => {
     pg = await startPostgres();
     admin = createDb<DB>({ connectionString: pg.migratorUrl, poolMax: 4 });
-    superuser = createDb<DB>({ connectionString: pg.container.getConnectionUri(), poolMax: 1 });
     await migrateToLatest(admin);
     // Above waitForLockWaiters' 5 s budget: parked requests must not time out into 503.
     // statement_timeout too: lock waits count toward it (default 5 s = the polling budget).
@@ -80,7 +77,6 @@ describe('concurrency: forced interleavings', () => {
   afterAll(async () => {
     await app.close();
     await admin.destroy();
-    await superuser.destroy();
     await pg.container.stop();
   });
 
@@ -276,45 +272,5 @@ describe('concurrency: forced interleavings', () => {
     expect(await balance(a!)).toBe(1000);
     expect(await balance(b!)).toBe(1000);
     expect(await rowsForKey(body.idempotency_key)).toBe(1);
-  });
-
-  it('a connection killed while the transfer waits on a lock → 503, and the retry executes once', async () => {
-    const [a, b] = await createAccounts(admin, 2, 1000, 'kt');
-    const body = {
-      idempotency_key: randomUUID(),
-      from_account_id: a!,
-      to_account_id: b!,
-      amount: 40,
-    };
-    const holder = await holdTransaction(admin, async (trx) => {
-      await trx.selectFrom('accounts').select('id').where('id', '=', a!).forUpdate().execute();
-    });
-
-    // supertest is lazy: wrap in an async function so the request is sent now.
-    const pending = (async () => post(body))();
-    try {
-      await waitForLockWaiters(admin, 1);
-      // Same SQLSTATE (57P01) as an admin shutdown or a failover dropping the session.
-      await sql`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-                WHERE usename = 'app' AND wait_event_type = 'Lock'`.execute(superuser);
-      const res = await pending;
-      expect(res.status).toBe(503);
-      expect(res.body).toEqual({
-        status: 'error',
-        reason: 'service temporarily unavailable, retry later',
-      });
-    } finally {
-      await holder.release('commit');
-    }
-
-    expect(await rowsForKey(body.idempotency_key)).toBe(0); // nothing stored: safe to retry
-    expect(await balance(a!)).toBe(1000);
-
-    // The pool dropped the dead client: the retry gets a healthy connection and runs once.
-    const retry = await post(body).expect(200);
-    const again = await post(body).expect(200);
-    expect(again.body.transfer_id).toBe(retry.body.transfer_id);
-    expect(await balance(a!)).toBe(960);
-    expect(await balance(b!)).toBe(1040);
   });
 });

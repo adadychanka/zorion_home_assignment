@@ -5,7 +5,7 @@ describe('startup', () => {
     // Nothing listens on port 1: the connection is refused at once.
     process.env.DATABASE_URL = 'postgres://app:secret@127.0.0.1:1/zorion';
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { AppModule } = require('../src/app.module') as typeof import('../src/app.module');
+    const { AppModule } = require('../../src/app.module') as typeof import('../../src/app.module');
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     const app = moduleRef.createNestApplication();
 

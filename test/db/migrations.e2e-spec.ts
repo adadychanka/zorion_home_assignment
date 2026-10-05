@@ -1,43 +1,38 @@
 import { sql, type Kysely } from 'kysely';
-import { createDb } from '../src/db/create-db';
-import { migrateToLatest } from '../src/db/migrator';
-import { startPostgres, type TestDatabase } from './support/postgres';
+import { createDb } from '../../src/db/create-db';
+import { migrateToLatest } from '../../src/db/migrator';
+import { useTestEnv } from '../support/env';
 
 describe('migrations', () => {
-  let pg: TestDatabase;
-  let migrator: Kysely<unknown>;
+  const env = useTestEnv({ instances: 0 });
+  /** The service's role, without Nest: checks its grants directly. */
   let app: Kysely<unknown>;
 
-  beforeAll(async () => {
-    pg = await startPostgres();
-    migrator = createDb<unknown>({ connectionString: pg.migratorUrl, poolMax: 2 });
-    app = createDb<unknown>({ connectionString: pg.appUrl, poolMax: 2 });
-    await migrateToLatest(migrator);
+  beforeAll(() => {
+    app = createDb<unknown>({ connectionString: env.pg.appUrl, poolMax: 2 });
   });
 
   afterAll(async () => {
     await app.destroy();
-    await migrator.destroy();
-    await pg.container.stop();
   });
 
   it('is a no-op when already up to date', async () => {
-    await expect(migrateToLatest(migrator)).resolves.toBeUndefined();
+    await expect(migrateToLatest(env.admin)).resolves.toBeUndefined();
   });
 
   it('rejects a negative balance at the database level', async () => {
-    await sql`INSERT INTO accounts (id, balance) VALUES ('neg', 0)`.execute(migrator);
+    await sql`INSERT INTO accounts (id, balance) VALUES ('neg', 0)`.execute(env.admin);
     await expect(
-      sql`UPDATE accounts SET balance = -1 WHERE id = 'neg'`.execute(migrator),
+      sql`UPDATE accounts SET balance = -1 WHERE id = 'neg'`.execute(env.admin),
     ).rejects.toMatchObject({ code: '23514', constraint: 'accounts_balance_non_negative' });
   });
 
   it('rejects a balance above Number.MAX_SAFE_INTEGER at the database level', async () => {
     await sql`INSERT INTO accounts (id, balance) VALUES ('max', 9007199254740991)`.execute(
-      migrator,
+      env.admin,
     );
     await expect(
-      sql`UPDATE accounts SET balance = balance + 1 WHERE id = 'max'`.execute(migrator),
+      sql`UPDATE accounts SET balance = balance + 1 WHERE id = 'max'`.execute(env.admin),
     ).rejects.toMatchObject({ code: '23514', constraint: 'accounts_balance_max_safe_integer' });
   });
 
